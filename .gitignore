@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+# Never commit customer data or backups
+*.xlsx
+!test/fixtures/SYNTHETIC*.xlsx
+*.csv
+data/
+backups/
+.vercel
