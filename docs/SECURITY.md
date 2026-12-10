@@ -9,7 +9,6 @@
 * **Storage**: private buckets `backups` (server writes only) and `source-files` (owner uploads originals); no update/delete policies.
 * **Secrets**: web app uses only the publishable key. Edge Functions use the platform-provided service key. The backup scheduler
   secret is generated inside Postgres and kept in Vault. AI keys are shown once; only SHA-256 hashes are stored.
-* **AI**: service-role-only functions behind the `ai-gateway`; scopes `read`, `tickets:write`, `filings:write`; no filing actions, no SQL.
-* **Known advisor items**: `pg_net` sits in `public` on the dev project (dropping/recreating needed a confirmation that was not given);
-  the migration file installs it in `extensions` for new projects. A temporary test table `private.tmp_ai_test` remains on dev
-  (its key is revoked); drop it when convenient.
+* **AI**: service-role-only functions behind the `ai-gateway`; scopes `read`, `tickets:write`, `filings:write`; every write needs in-app approval by an editor/owner; no filing actions, no SQL.
+* **Known advisor items**: see docs/VERIFICATION.md §3–4. Temporary test tables `private.tmp_ai_test` / `private.tmp_ai_results` remain on dev
+  (all test keys revoked; not reachable through the API); drop them when convenient.

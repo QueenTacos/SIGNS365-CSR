@@ -120,3 +120,24 @@ describe("workbook", () => {
     expect(s["Closed Tickets"].length).toBe(2);
   });
 });
+
+import { verifyBackup } from "../lib/verifyBackup";
+describe("backup restore round trip", () => {
+  it("re-reads every cell and re-imports every record, filing and note", async () => {
+    const fieldDefs = JSON.parse(require("node:fs").readFileSync("test/fixtures/synthetic/field_defs.json", "utf8"));
+    const fx = (t: string) => JSON.parse(require("node:fs").readFileSync(`test/fixtures/synthetic/${t}.json`, "utf8"));
+    const data = { fieldDefs, tickets: fx("ticket_overview"), filings: fx("filing_queue"), notes: fx("ticket_notes"), orderLines: [], shipments: [], resolutions: [],
+      audit: fx("audit_log"), snapshots: [], raw: [], conflicts: fx("field_conflicts"), batches: [], exportedAt: "x", label: "t" };
+    const sheets = buildWorkbookSheets(data as any);
+    const back = await readXlsx(buildXlsx(sheets).buffer as ArrayBuffer, parse);
+    const v = verifyBackup(sheets, back, "CSR_Desk_Backup_test.xlsx", { tickets: data.tickets.length, filings: data.filings.length, notes: data.notes.length });
+    expect(v.mismatches).toEqual([]);
+    const dry = dryRunWorkbook("x.xlsx", back);
+    const t = dry.records.find((r) => r.ticket_id === "900102")!;
+    const src = data.tickets.find((x: any) => x.ticket_id === "900102");
+    expect(t.order_number).toBe(src.order_number);
+    expect(t.fields.original_tracking).toBe(src.original_tracking);
+    expect(Number(t.fields.affected_product_cost)).toBe(Number(src.affected_product_cost));
+    expect(dry.records.find((r) => r.ticket_id === null)?.order_number).toBe("0009000099");
+  });
+});

@@ -24,7 +24,7 @@
   Scheduler → function authentication verified on dev (secret kept in Vault, generated in-database).
 * AI gateway verified on dev with a temporary synthetic key: lookup, order-mismatch stop, preview (blank ignored, known value not
   overwritten), commit, database read-back, audit attribution. Key revoked afterwards.
-* Tests: 55 database assertions (local Postgres 16), 12 unit tests, type check, production build.
+* Tests: 58 database assertions (local Postgres 16), 13 unit tests, type check, production build.
 
 ## Waiting on you / approvals
 * Create your login in Supabase Auth (then I make you **owner**), and turn off public sign-ups.

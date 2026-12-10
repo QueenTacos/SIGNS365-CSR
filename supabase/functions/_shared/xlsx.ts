@@ -90,3 +90,100 @@ export function buildXlsx(sheets: Sheets): Uint8Array {
   return zipStore(f);
 }
 
+// ------------------------------------------------------------------ reader
+export type ReadCell = { text: string; numeric: boolean };
+export type ReadSheets = Record<string, ReadCell[][]>;
+
+async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+  const ds = new DecompressionStream("deflate-raw");
+  const stream = new Blob([data as BlobPart]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function unzip(buf: Uint8Array): Promise<Record<string, Uint8Array>> {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("Not a valid .xlsx file");
+  const count = v.getUint16(eocd + 10, true);
+  let p = v.getUint32(eocd + 16, true);
+  const out: Record<string, Uint8Array> = {};
+  const dec = new TextDecoder();
+  for (let i = 0; i < count; i++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("Corrupt .xlsx directory");
+    const method = v.getUint16(p + 10, true);
+    const csize = v.getUint32(p + 20, true);
+    const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
+    const lho = v.getUint32(p + 42, true);
+    const name = dec.decode(buf.subarray(p + 46, p + 46 + nlen));
+    const lnlen = v.getUint16(lho + 26, true), lxlen = v.getUint16(lho + 28, true);
+    const start = lho + 30 + lnlen + lxlen;
+    const raw = buf.subarray(start, start + csize);
+    out[name] = method === 0 ? raw : method === 8 ? await inflateRaw(raw) : new Uint8Array();
+    p += 46 + nlen + xlen + clen;
+  }
+  return out;
+}
+
+type XmlParse = (s: string) => Document;
+
+/** Reads every sheet. Pass a DOMParser-based parser (browser: new DOMParser()). */
+export async function readXlsx(data: ArrayBuffer, parse: XmlParse): Promise<ReadSheets> {
+  const files = await unzip(new Uint8Array(data));
+  const dec = new TextDecoder();
+  const text = (n: string) => (files[n] ? dec.decode(files[n]) : "");
+  const shared: string[] = [];
+  const ss = text("xl/sharedStrings.xml");
+  if (ss) {
+    const doc = parse(ss);
+    for (const si of Array.from(doc.getElementsByTagName("si"))) {
+      shared.push(Array.from(si.getElementsByTagName("t")).map((t) => t.textContent || "").join(""));
+    }
+  }
+  const wb = parse(text("xl/workbook.xml"));
+  const rels = parse(text("xl/_rels/workbook.xml.rels"));
+  const relMap: Record<string, string> = {};
+  for (const r of Array.from(rels.getElementsByTagName("Relationship"))) {
+    const t = r.getAttribute("Target") || "";
+    relMap[r.getAttribute("Id") || ""] = t.startsWith("/") ? t.slice(1) : "xl/" + t;
+  }
+  const out: ReadSheets = {};
+  for (const s of Array.from(wb.getElementsByTagName("sheet"))) {
+    const name = s.getAttribute("name") || "Sheet";
+    const rid = s.getAttribute("r:id") || s.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") || "";
+    const doc = parse(text(relMap[rid]));
+    const rows: ReadCell[][] = [];
+    for (const row of Array.from(doc.getElementsByTagName("row"))) {
+      const ri = Number(row.getAttribute("r")) - 1;
+      const cells: ReadCell[] = [];
+      for (const c of Array.from(row.getElementsByTagName("c"))) {
+        const ref = c.getAttribute("r") || "";
+        const letters = ref.replace(/[0-9]/g, "");
+        let ci = 0; for (const ch of letters) ci = ci * 26 + (ch.charCodeAt(0) - 64); ci--;
+        const t = c.getAttribute("t");
+        const vEl = c.getElementsByTagName("v")[0];
+        let val = vEl ? vEl.textContent || "" : "";
+        let numeric = false;
+        if (t === "s") val = shared[Number(val)] ?? "";
+        else if (t === "inlineStr") val = Array.from(c.getElementsByTagName("t")).map((x) => x.textContent || "").join("");
+        else if (t === "b") val = val === "1" ? "TRUE" : "FALSE";
+        else if (t !== "str" && t !== "e" && val !== "") numeric = true;
+        cells[ci] = { text: val, numeric };
+      }
+      rows[ri] = Array.from({ length: cells.length }, (_, i) => cells[i] || { text: "", numeric: false });
+    }
+    out[name] = Array.from({ length: rows.length }, (_, i) => rows[i] || []);
+  }
+  return out;
+}
+
+/** Excel serial date -> YYYY-MM-DD (and HH:MM:SS if fractional). */
+export function excelSerialToLocal(serial: number): { date: string; time: string | null } {
+  const ms = Math.round((serial - 25569) * 86400000);
+  const d = new Date(ms);
+  const iso = d.toISOString();
+  const frac = serial % 1;
+  return { date: iso.slice(0, 10), time: frac > 0 ? iso.slice(11, 19) : null };
+}

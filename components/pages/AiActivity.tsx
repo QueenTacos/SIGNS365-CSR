@@ -24,9 +24,34 @@ export function AiActivity() {
     catch (e) { app.notify((e as Error).message, true); }
   };
   const ticketFor = (key: string) => app.tickets.find((t) => t.record_key === key);
+  const decide = async (p: any, approve: boolean) => {
+    const ok = await app.confirm({
+      title: approve ? `Approve AI change to ${p.record_key}?` : `Reject AI change to ${p.record_key}?`,
+      body: (<div><p>{p.client} proposed (evidence: “{p.evidence}”):</p>
+        <div className="history">{Object.keys(p.changes).map((k) => `${k}: ${JSON.stringify(p.before?.[k] ?? null)} → ${JSON.stringify(p.changes[k])}`).join("\n")}</div>
+        {approve && <p>The assistant can save exactly this within 30 minutes. If the record changes first, the save is refused.</p>}</div>),
+      ok: approve ? "Approve" : "Reject", danger: !approve,
+    });
+    if (!ok) return;
+    try { await rpc("review_ai_preview", { p_preview: p.id, p_approve: approve, p_confirm: true }); await load(); app.notify(approve ? "Approved — tell the assistant to commit" : "Rejected"); }
+    catch (e) { app.notify((e as Error).message, true); }
+  };
+  const pending = previews.filter((p) => p.status === "PENDING");
   return (
     <>
-      <div className="notice">ChatGPT and Claude never edit the database directly. They preview a change, you approve it in the chat, then they commit it. Neither can mark anything as filed. Every saved AI change appears here and can be undone.</div>
+      <div className="notice">ChatGPT and Claude never edit the database directly. They preview a change, you approve it here in CSR Desk, then they commit it — the server refuses unapproved saves. Neither can mark anything as filed. Every saved AI change appears here and can be undone.</div>
+      <div className="panel">
+        <h2>Waiting for your approval ({pending.length})</h2>
+        {!pending.length && <p className="muted">Nothing waiting. Previews from ChatGPT or Claude appear here; nothing is saved until you approve.</p>}
+        {pending.map((p) => (
+          <div key={p.id} className="history">
+            <small>{new Date(p.created_at).toLocaleString()} · {p.client} · {p.record_key} · expires {new Date(p.expires_at).toLocaleTimeString()}</small>{"\n"}
+            Evidence: {p.evidence}
+            {Object.keys(p.changes).map((k) => <div key={k} className="diff">{k}: <del>{JSON.stringify(p.before?.[k] ?? null)}</del> → <ins>{JSON.stringify(p.changes[k])}</ins></div>)}
+            {app.canWrite && <div className="tools"><button className="small primary" onClick={() => decide(p, true)}>Approve</button><button className="small danger" onClick={() => decide(p, false)}>Reject</button></div>}
+          </div>
+        ))}
+      </div>
       <div className="panel">
         <h2>Saved AI changes ({audit.length})</h2>
         {!audit.length && <p className="muted">None yet.</p>}

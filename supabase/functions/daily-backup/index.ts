@@ -3,7 +3,9 @@
 // 4:30 PM in America/Detroit (handles EST/EDT), skips approved holidays and never runs twice per day.
 // Also callable by a signed-in editor/owner for a manual backup.
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
-import { buildXlsx } from "../_shared/xlsx.ts";
+import { buildXlsx, readXlsx } from "../_shared/xlsx.ts";
+import { verifyBackup } from "../_shared/verifyBackup.ts";
+import { DOMParser } from "npm:@xmldom/xmldom@0.9.12";
 import { buildWorkbookSheets, rowCounts } from "../_shared/workbook.ts";
 import { gatherBackupData } from "../_shared/gather.ts";
 import { backupVersion, detroitParts, isBackupWindow } from "../_shared/dates.ts";
@@ -58,31 +60,37 @@ Deno.serve(async (req) => {
   }
 
   const version = backupVersion(p.weekday) || "MANUAL";
-  const fileName = `CSR_Desk_Backup_${p.date}_${version}${kind === "manual" ? "_manual_" + String(p.hour).padStart(2, "0") + String(p.minute).padStart(2, "0") : ""}.xlsx`;
+  const fileName = `CSR_Desk_Backup_${p.date}_${version}${kind === "manual" ? "_manual_" + String(p.hour).padStart(2, "0") + String(p.minute).padStart(2, "0") + String(now.getUTCSeconds()).padStart(2, "0") : ""}.xlsx`;
   const path = `${p.date.slice(0, 4)}/${p.date.slice(5, 7)}/${fileName}`;
   const { data: run, error: runErr } = await admin.from("backup_runs")
     .insert({ run_date: p.date, version_label: version, kind, status: "running", file_path: path }).select("id").single();
   if (runErr) return json({ status: "failed", error: runErr.message }, 500);
 
   try {
-    const data = await gatherBackupData(admin, fileName);
+    const data = await gatherBackupData(admin, fileName, true);   // one consistent database snapshot
     const sheets = buildWorkbookSheets(data);
     const counts = rowCounts(sheets);
-    if (counts["Master Data"] !== data.tickets.length) throw new Error("row count mismatch while building workbook");
     const bytes = buildXlsx(sheets);
     const sum = await sha256(bytes);
-    const up = await admin.storage.from("backups").upload(path, new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), { upsert: kind === "manual" });
+    // Scheduled files are never overwritten (upsert false) and nothing deletes them: older versions are retained.
+    const up = await admin.storage.from("backups").upload(path, new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), { upsert: false });
     if (up.error) throw new Error("upload: " + up.error.message);
-    // Verify: download what was stored and compare checksum + size.
+    // Verify: download what was stored, compare checksum, then read it back and test a full restore mapping.
     const dl = await admin.storage.from("backups").download(path);
     if (dl.error || !dl.data) throw new Error("verify download: " + (dl.error?.message || "no data"));
     const stored = new Uint8Array(await dl.data.arrayBuffer());
     const storedSum = await sha256(stored);
     if (storedSum !== sum || stored.length !== bytes.length) throw new Error("checksum mismatch after upload");
+    const back = await readXlsx(stored.buffer as ArrayBuffer, (x) => new DOMParser().parseFromString(x, "text/xml") as unknown as Document);
+    const verification = { snapshot_at: data.snapshotAt, ...verifyBackup(sheets, back, fileName, { tickets: data.tickets.length, filings: data.filings.length, notes: data.notes.length }) };
+    if (!verification.ok) {
+      await admin.from("backup_runs").update({ status: "failed", bytes: bytes.length, sha256: sum, row_counts: counts, verification, error: "restore verification failed: " + verification.mismatches.slice(0, 3).join("; "), finished_at: new Date().toISOString() }).eq("id", run.id);
+      return json({ status: "failed", error: "restore verification failed", verification }, 500);
+    }
     await admin.from("backup_runs").update({
-      status: "succeeded", bytes: bytes.length, sha256: sum, row_counts: counts, finished_at: new Date().toISOString(),
+      status: "succeeded", bytes: bytes.length, sha256: sum, row_counts: counts, verification, finished_at: new Date().toISOString(),
     }).eq("id", run.id);
-    return json({ status: "succeeded", file_path: path, bytes: bytes.length, sha256: sum, row_counts: counts });
+    return json({ status: "succeeded", file_path: path, bytes: bytes.length, sha256: sum, row_counts: counts, verification });
   } catch (e) {
     const msg = (e as Error).message;
     await admin.from("backup_runs").update({ status: "failed", error: msg, finished_at: new Date().toISOString() }).eq("id", run.id);

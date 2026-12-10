@@ -41,7 +41,7 @@ export function buildWorkbookSheets(d: BackupData): Sheets {
   ];
 
   const filingHead = () => [
-    "Ticket #", "Record Key", "Type", "Original Order #", "Opened", "Filing #", "Status", "Legacy Status",
+    "Ticket #", "Record Key", "Type", "Original Order #", "Opened", "Filing #", "Status", "Review State", "Legacy Status",
     ...Array.from({ length: 10 }, (_, i) => `Q${i + 1}`), ...Array.from({ length: 10 }, (_, i) => `A${i + 1}`),
     ...fdefs.map((f) => `[${f.field}]`),
     "Filed At", "Filed By", "Version", "Filing ID",
@@ -49,7 +49,7 @@ export function buildWorkbookSheets(d: BackupData): Sheets {
   const filingRow = (f: Record<string, any>): Cell[] => {
     const ans: any[] = f.answers || [];
     return [
-      txt(f.ticket_id), txt(f.record_key), f.kind === "claim" ? "CLAIM" : "LIMITS", txt(f.order_number), txt(f.opened_on), num(f.seq), txt(f.status), txt(f.legacy_status),
+      txt(f.ticket_id), txt(f.record_key), f.kind === "claim" ? "CLAIM" : "LIMITS", txt(f.order_number), txt(f.opened_on), num(f.seq), txt(f.status), txt(f.review_state), txt(f.legacy_status),
       ...Array.from({ length: 10 }, (_, i) => txt(ans[i]?.label)), ...Array.from({ length: 10 }, (_, i) => txt(ans[i]?.value)),
       ...fdefs.map((fd) => valueFor(fd.ftype, f.raw?.[fd.field])),
       txt(f.filed_at), txt(f.filed_by_label), num(f.version), txt(f.id),

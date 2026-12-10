@@ -16,6 +16,10 @@ const TICKET_MAP: Record<string, string> = {
   "Actual Shipping Cost": "actual_shipping_cost", "Original Tracking #": "original_tracking", "Shipping Method": "shipping_methods",
   "Order URL": "order_url", "Point of Contact": "point_of_contact", "Claim #": "claim_number", "Last Action": "last_action",
   "Closed": "closed_on",
+  // CSR Desk backup/export headers (round-trip)
+  "Closed (date)": "closed_on", "Fault (internal)": "fault", "Resolution (internal)": "resolution",
+  "Customer Shipping (charged)": "customer_shipping", "LIMITS Value (legacy)": "limits_value",
+  "Actual FedEx Shipping Cost": "actual_shipping_cost",
 };
 const CLAIM_MAP: Record<string, string> = {
   "Claim Line #": "line_numbers", "Affected QTY": "affected_qty", "Form Products": "products", "Custom Product": "custom_product",
@@ -26,7 +30,7 @@ const LIMITS_MAP: Record<string, string> = {
   "Discount / Credit Value": "discount_value", "Affected Order Value": "total_order_value", "LIMITS Problem": "problem",
   "LIMITS Fault": "fault", "Approval": "approval", "Form Products": "products", "Custom Product": "custom_product",
 };
-const SPECIAL = new Set(["Ticket #", "Opened", "Notes", "Claim Status", "LIMITS Status", "Claim Filed At", "LIMITS Filed At", "_id", "_claim", "_limits", "Source", "LIMITS readiness", "Claims readiness"]);
+const SPECIAL = new Set(["Record Key", "Opened (date)", "Opened (time)", "Legacy Status", "Notes (count)", "Open conflicts", "Version", "Updated At", "Record ID", "Ticket #", "Opened", "Notes", "Claim Status", "LIMITS Status", "Claim Filed At", "LIMITS Filed At", "_id", "_claim", "_limits", "Source", "LIMITS readiness", "Claims readiness"]);
 const ID_COLS = new Set(["Ticket #", "Original Order #", "Original Tracking #"]);
 
 export type ImportRecord = {
@@ -79,6 +83,9 @@ export function dryRunWorkbook(sourceFile: string, sheets: ReadSheets): DryRun {
   const issues: Issue[] = [], raw: RawRow[] = [], conflicts: ConflictRow[] = [], records: ImportRecord[] = [];
   const unmapped = new Set<string>();
   const sheetCounts: Record<string, number> = {};
+  let backupFormat = false;
+  const backupFilings = new Map<string, ImportRecord["filings"]>();
+  const backupNotes = new Map<string, string[]>();
 
   for (const [name, rows] of Object.entries(sheets)) {
     const head = (rows[0] || []).map((c) => c.text.trim());
@@ -120,6 +127,32 @@ export function dryRunWorkbook(sourceFile: string, sheets: ReadSheets): DryRun {
     issues.push({ level: "error", sheet: "Master Data", row: 0, ticket: null, message: "No “Master Data” sheet found" });
   } else {
     const h = (master[0] || []).map((c) => c.text.trim());
+    backupFormat = h.includes("Record Key");
+    if (backupFormat) {
+      for (const sheetName of ["LIMITS", "Claims"]) {
+        const sh = sheets[sheetName]; if (!sh) continue;
+        const fh = (sh[0] || []).map((c) => c.text.trim());
+        for (let i = 1; i < sh.length; i++) {
+          const r = sh[i] || []; const g = (n: string) => { const j = fh.indexOf(n); return j >= 0 ? r[j]?.text?.trim() || "" : ""; };
+          if (!g("Record Key")) continue;
+          const fields: Record<string, unknown> = {};
+          fh.forEach((col, j) => {
+            const m = /^\[(.+)\]$/.exec(col); const v = r[j]?.text?.trim();
+            if (m && v) fields[m[1]] = m[1] === "products" || m[1] === "shipping_methods" ? v.split(";").map((x) => x.trim()).filter(Boolean) : v;
+          });
+          const kind = g("Type") === "CLAIM" ? "claim" : "limits";
+          const state = g("Review State") || (g("Status") === "FILED" ? "FILED" : g("Status") === "NOT APPLICABLE" ? "NOT APPLICABLE" : "ACTIVE");
+          const list = backupFilings.get(g("Record Key")) || [];
+          list.push({ kind, review_state: state, legacy_status: g("Legacy Status") || null, filed_at: g("Filed At") || null, fields });
+          backupFilings.set(g("Record Key"), list);
+        }
+      }
+      const ns = sheets["Notes"];
+      if (ns) for (let i = 1; i < ns.length; i++) {
+        const r = ns[i] || []; const key = r[0]?.text?.trim(); const body = r[4]?.text;
+        if (key && body) backupNotes.set(key, [...(backupNotes.get(key) || []), body]);
+      }
+    }
     for (const c of h) if (c && !TICKET_MAP[c] && !CLAIM_MAP[c] && !LIMITS_MAP[c] && !SPECIAL.has(c)) unmapped.add(c);
     const seen = new Map<string, number>();
     for (let i = 1; i < master.length; i++) {
@@ -135,6 +168,7 @@ export function dryRunWorkbook(sourceFile: string, sheets: ReadSheets): DryRun {
         if (seen.has(tid)) issues.push({ level: "error", sheet: "Master Data", row: rowNo, ticket: tid, message: `Duplicate Ticket # (also row ${seen.get(tid)}) — rows will not be combined; second is skipped` });
         else seen.set(tid, rowNo);
       }
+      const recKey = val("Record Key") || null;
       if (!tid && !ord) { issues.push({ level: "error", sheet: "Master Data", row: rowNo, ticket: null, message: "Row has neither Ticket # nor Order # — kept in Source Archive only" }); continue; }
       if (ord && !/^\d+$/.test(ord)) issues.push({ level: "warning", sheet: "Master Data", row: rowNo, ticket: tid, message: `Order # “${ord}” is not digits-only — will be flagged, not saved` });
 
@@ -153,7 +187,9 @@ export function dryRunWorkbook(sourceFile: string, sheets: ReadSheets): DryRun {
           else if (p.date) fields[f] = p.date;
         } else fields[f] = v;
       }
-      const op = parseOpened(cell("Opened"));
+      const op = h.includes("Opened (date)")
+        ? { date: val("Opened (date)") || null, time: val("Opened (time)") || null, bad: !!val("Opened (date)") && !/^\d{4}-\d{2}-\d{2}$/.test(val("Opened (date)")) }
+        : parseOpened(cell("Opened"));
       if (op.bad) issues.push({ level: "warning", sheet: "Master Data", row: rowNo, ticket: tid, message: `Opened “${val("Opened")}” not recognized — left unknown` });
       if (op.date) fields.opened_on = op.date;
       if (op.time) fields.opened_time = op.time;
@@ -172,11 +208,15 @@ export function dryRunWorkbook(sourceFile: string, sheets: ReadSheets): DryRun {
         const filedAt = val(filedCol) || null;
         filings.push({ kind, review_state: state, legacy_status: legacy, filed_at: filedAt && /^\d{4}-\d{2}-\d{2}/.test(filedAt) ? filedAt : null, fields: ff });
       };
-      mk("claim", CLAIM_MAP, "Claim Status", "Claim Filed At", Object.keys(CLAIM_MAP));
-      mk("limits", LIMITS_MAP, "LIMITS Status", "LIMITS Filed At", Object.keys(LIMITS_MAP).filter((k) => !["Form Products", "Custom Product"].includes(k)));
-
-      const notes = val("Notes") ? [val("Notes")] : [];
-      records.push({ ticket_id: tid, order_number: ord, fields, legacy_status: val("Ticket Status") || null, extra, notes, filings });
+      if (!backupFormat) {
+        mk("claim", CLAIM_MAP, "Claim Status", "Claim Filed At", Object.keys(CLAIM_MAP));
+        mk("limits", LIMITS_MAP, "LIMITS Status", "LIMITS Filed At", Object.keys(LIMITS_MAP).filter((k) => !["Form Products", "Custom Product"].includes(k)));
+      } else {
+        filings.push(...(backupFilings.get(recKey || "") || []));
+      }
+      const notes = backupFormat ? backupNotes.get(recKey || "") || [] : val("Notes") ? [val("Notes")] : [];
+      const legacy = backupFormat ? val("Legacy Status") || null : val("Ticket Status") || null;
+      records.push({ ticket_id: tid, order_number: ord, fields, legacy_status: legacy, extra, notes, filings });
     }
   }
 

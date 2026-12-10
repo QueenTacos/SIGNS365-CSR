@@ -34,7 +34,7 @@ const TOOLS = [
   },
   {
     name: "preview_patch",
-    description: "Validate proposed field updates for ONE ticket (or one of its filings) WITHOUT saving. Requires the ticket's current version (from lookup_ticket) and evidence quoting the source of each value. Blank values are ignored; known values are not overwritten unless listed in overwrite_fields; if order_number disagrees with the ticket the call stops. Show the returned preview to the user and ask for approval before commit_patch. Identifiers (order, tracking) must be strings to keep leading zeros. Money: plain numbers like 70.00 (no $).",
+    description: "Validate proposed field updates for ONE ticket (or one of its filings) WITHOUT saving. Requires the ticket's current version (from lookup_ticket) and evidence quoting the source of each value. Blank values are ignored; known values are not overwritten unless listed in overwrite_fields; if order_number disagrees with the ticket the call stops. Show the returned preview to the user; they approve it in CSR Desk (AI Activity), then call commit_patch. Identifiers (order, tracking) must be strings to keep leading zeros. Money: plain numbers like 70.00 (no $).",
     inputSchema: {
       type: "object",
       properties: {
@@ -51,7 +51,7 @@ const TOOLS = [
   },
   {
     name: "commit_patch",
-    description: "Save a preview the user approved. Requires preview_id and a unique idempotency_key (reuse the same key when retrying). Returns the saved record and new version.",
+    description: "Save a preview AFTER the user approved it inside CSR Desk (AI Activity page); unapproved previews are refused by the server. Requires preview_id and a unique idempotency_key (reuse the same key when retrying). Returns the new version and the saved values re-read from the database (verified=true only if every value matches).",
     inputSchema: { type: "object", properties: { approved_preview_id: { type: "string" }, idempotency_key: { type: "string" } }, required: ["approved_preview_id", "idempotency_key"] },
   },
   {
@@ -82,10 +82,17 @@ async function call(client: { id: string }, name: string, a: Record<string, any>
     case "commit_patch": {
       const r: any = await rpc("ai_commit_patch", { p_client: client.id, p_preview_id: a.approved_preview_id, p_idem: a.idempotency_key });
       if (r?.ok) {
-        // Independent read-back so the assistant can confirm the database really changed.
+        // Independent read-back after the transaction committed: compare every saved field value.
         const table = r.entity === "filing" ? "filings" : "tickets";
-        const { data } = await admin.from(table).select("version").eq("id", r.record?.id).maybeSingle();
-        r.verified = !!data && data.version === r.version;
+        const fields = Object.keys(r.changes || {});
+        const { data } = await admin.from(table).select(["id", "version", ...fields].join(",")).eq("id", r.record?.id).maybeSingle();
+        const same = (a: unknown, b: unknown) => (typeof a === "number" || typeof b === "number")
+          ? Number(a) === Number(b) : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+        const mismatches = data ? fields.filter((f) => !same((data as any)[f], r.changes[f])) : fields;
+        r.saved_values = data ? Object.fromEntries(fields.map((f) => [f, (data as any)[f]])) : null;
+        r.verified = !!data && (data as any).version >= r.version && mismatches.length === 0;
+        if (mismatches.length) r.verification_mismatches = mismatches;
+        delete r.record;
       }
       return r;
     }
@@ -130,7 +137,7 @@ Deno.serve(async (req) => {
     const reply = async (m: any) => {
       if (!m || typeof m !== "object") return { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } };
       const { id, method, params } = m;
-      if (method === "initialize") return { jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "csr-desk", version: "1.0.0" }, instructions: "CSR Desk is the source of truth. Look up before updating; preview, get the user's approval, then commit. You cannot mark filings as filed." } };
+      if (method === "initialize") return { jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "csr-desk", version: "1.0.0" }, instructions: "CSR Desk is the source of truth. Look up before updating; preview; the user approves the preview inside CSR Desk; then commit. You cannot mark filings as filed or change filing status." } };
       if (method === "notifications/initialized" || id === undefined) return null;
       if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
       if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: TOOLS } };

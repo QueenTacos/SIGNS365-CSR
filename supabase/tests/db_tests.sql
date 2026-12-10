@@ -208,8 +208,21 @@ select t.expect_error($$select public.ai_preview_patch('00000000-0000-0000-0000-
 insert into t.ctx select 'prev', (public.ai_preview_patch('00000000-0000-0000-0000-0000000000c1','100002','000000000001',
    '{"issue":"Banner arrived torn","material_type":"RIGID","customer_contact":""}'::jsonb, 'Customer email 12/9', (select version from public.tickets where ticket_id='100002'))->>'preview_id');
 select t.ok((select changes ? 'issue' and not changes ? 'material_type' and not changes ? 'customer_contact' from public.ai_previews), 'preview: fills only; known value conflict & blank excluded');
+select t.expect_error($$select public.ai_preview_patch('00000000-0000-0000-0000-0000000000c1','100002',null,'{"issue":"x"}','email',(select version from public.tickets where ticket_id='100002'))$$, 'VALIDATION:%order_number is required%');
+select t.ok(true, 'order number mandatory when ticket has one');
+select t.expect_error($$select public.ai_commit_patch('00000000-0000-0000-0000-0000000000c1', (select v::uuid from t.ctx where k='prev'), 'k0')$$, 'FORBIDDEN:%not approved%');
+select t.ok(true, 'unapproved preview cannot be committed');
+reset role;
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000a3');
+select t.expect_error($$select public.review_ai_preview((select v::uuid from t.ctx where k='prev'), true, true)$$, 'FORBIDDEN:%');
+select t.as_user('00000000-0000-0000-0000-0000000000a2');
+select public.review_ai_preview((select v::uuid from t.ctx where k='prev'), true, true);
+reset role;
+set role service_role;
 select public.ai_commit_patch('00000000-0000-0000-0000-0000000000c1', (select v::uuid from t.ctx where k='prev'), 'k1');
-select public.ai_commit_patch('00000000-0000-0000-0000-0000000000c1', (select v::uuid from t.ctx where k='prev'), 'k1');
+select t.ok((public.ai_commit_patch('00000000-0000-0000-0000-0000000000c1', (select v::uuid from t.ctx where k='prev'), 'k1')->>'duplicate')::boolean, 'duplicate commit returns original result, no second write');
+select t.expect_error($$select public.ai_commit_patch('00000000-0000-0000-0000-0000000000c1', (select v::uuid from t.ctx where k='prev'), 'k2')$$, 'CONFLICT:%COMMITTED%');
 select t.ok((select issue from public.tickets where ticket_id='100002') = 'Banner arrived torn', 'AI commit saved');
 select t.ok((select material_type from public.tickets where ticket_id='100002') = 'BANNER', 'AI did not overwrite known value');
 select t.ok((select actor_label from public.audit_log where source='ai' limit 1) = 'AI: Claude', 'AI change audited with client name');
