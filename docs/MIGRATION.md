@@ -7,7 +7,7 @@
 2. Optionally add the local app backup (`csrdesk-v1` JSON): audited local changes after the baseline are applied (never blanks);
    local test filings are excluded.
 3. **Save dry-run report** (owner) — stored in Source Inventory.
-4. **Authorization** — Settings → Record authorization (owner). Until then only files named `SYNTHETIC…` can be committed.
+4. **Authorization** — Settings → Record authorization (owner, production project only). File names never matter. The development project can never be authorized and accepts only fictional identifiers (ticket 900000–999999, order 0009xxxxxx, names starting “Test ”), enforced by database triggers.
 5. **Commit** — uploads the original file to private storage, archives every row of every sheet, loads Field Review rows as open
    conflicts, then creates records. Invalid/zero values are kept as review items, not saved. Existing tickets are skipped, never merged.
 6. Verify: Dashboard counts vs. baseline, Data Review, then export the workbook and compare.

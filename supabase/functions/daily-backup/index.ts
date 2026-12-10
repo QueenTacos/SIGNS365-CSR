@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
 
   const version = backupVersion(p.weekday) || "MANUAL";
   const fileName = `CSR_Desk_Backup_${p.date}_${version}${kind === "manual" ? "_manual_" + String(p.hour).padStart(2, "0") + String(p.minute).padStart(2, "0") + String(now.getUTCSeconds()).padStart(2, "0") : ""}.xlsx`;
-  const path = `${p.date.slice(0, 4)}/${p.date.slice(5, 7)}/${fileName}`;
+  let path = `${p.date.slice(0, 4)}/${p.date.slice(5, 7)}/${fileName}`;
   const { data: run, error: runErr } = await admin.from("backup_runs")
     .insert({ run_date: p.date, version_label: version, kind, status: "running", file_path: path }).select("id").single();
   if (runErr) return json({ status: "failed", error: runErr.message }, 500);
@@ -73,8 +73,13 @@ Deno.serve(async (req) => {
     const bytes = buildXlsx(sheets);
     const sum = await sha256(bytes);
     // Scheduled files are never overwritten (upsert false) and nothing deletes them: older versions are retained.
-    const up = await admin.storage.from("backups").upload(path, new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), { upsert: false });
-    if (up.error) throw new Error("upload: " + up.error.message);
+    for (let attempt = 1; ; attempt++) {   // never overwrite: a retry after a failed attempt gets _attemptN
+      if (attempt > 1) path = path.replace(/(_attempt\d+)?\.xlsx$/, `_attempt${attempt}.xlsx`);
+      const up = await admin.storage.from("backups").upload(path, new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), { upsert: false });
+      if (!up.error) break;
+      if (!/exists|duplicate/i.test(up.error.message) || attempt >= 20) throw new Error("upload: " + up.error.message);
+    }
+    await admin.from("backup_runs").update({ file_path: path }).eq("id", run.id);
     // Verify: download what was stored, compare checksum, then read it back and test a full restore mapping.
     const dl = await admin.storage.from("backups").download(path);
     if (dl.error || !dl.data) throw new Error("verify download: " + (dl.error?.message || "no data"));

@@ -57,7 +57,7 @@ export function Settings() {
 
       <div className="panel">
         <h2>Historical data import</h2>
-        <p>Real customer data import is <b>{s.import_authorized === true ? "UNLOCKED" : "LOCKED"}</b>. {s.import_authorized === true ? "" : "Test files named SYNTHETIC… can still be imported."}</p>
+        <p>Real customer data import is <b>{s.import_authorized === true ? "UNLOCKED" : "LOCKED"}</b>. {s.import_authorized === true ? "" : "In the development project it can never be unlocked; only fictional records are accepted there."}</p>
         {owner && (s.import_authorized === true
           ? <button onClick={() => set("import_authorized", false)}>Lock real-data import</button>
           : <button onClick={async () => {

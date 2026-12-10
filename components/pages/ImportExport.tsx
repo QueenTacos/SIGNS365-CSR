@@ -161,7 +161,7 @@ export function ImportExport() {
 
       <div className="panel">
         <h2>Import historical data</h2>
-        {app.refs.settings.import_authorized !== true && <div className="notice warn">Real customer data import is locked until company authorization is recorded in Settings. You can still run a dry run (nothing is saved) and import test files named SYNTHETIC….</div>}
+        {app.refs.settings.import_authorized !== true && <div className="notice warn">Real customer data import is locked until company authorization is recorded in Settings (production project only). Dry runs never save anything. In the development project only fictional records are accepted (ticket IDs 900000–999999, order numbers 0009…, names starting “Test ”), whatever the file is called.</div>}
         <p>Step 1 · Choose the master workbook (.xlsx). The dry run checks counts, duplicate IDs, leading zeros, dates, money values and filing statuses — nothing is written.</p>
         <input type="file" accept=".xlsx" onChange={(e) => onFile(e.target.files?.[0] || null)} />
         {dry && (
