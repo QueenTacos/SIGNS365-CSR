@@ -13,6 +13,7 @@ export type Ctx = {
   role: "owner" | "editor" | "viewer";
   email: string;
   canWrite: boolean;
+  env: string;
   reload: () => Promise<void>;
   notify: (msg: string, bad?: boolean) => void;
   confirm: (opts: ConfirmOpts) => Promise<boolean>;

@@ -57,6 +57,7 @@ export default function Root() {
   const [toast, setToast] = useState<{ m: string; bad?: boolean } | null>(null);
   const [confirmState, setConfirmState] = useState<{ opts: ConfirmOpts; resolve: (v: boolean) => void } | null>(null);
   const [backupAlert, setBackupAlert] = useState("");
+  const [env, setEnv] = useState<string>("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -101,6 +102,7 @@ export default function Root() {
         setRole(r);
         if (!r) return;
         const [rf] = await Promise.all([loadRefs(), reload()]);
+        setEnv((await rpc<string | null>("app_environment", {})) || "unconfigured");
         setRefs(rf);
         // Surface a missed or failed scheduled backup.
         const runs = await loadTable<any>("backup_runs", "started_at", false, 20);
@@ -121,7 +123,7 @@ export default function Root() {
 
   const ctx: Ctx | null = useMemo(() => refs && role ? {
     refs, tickets, filings, role: role as Ctx["role"], email: session?.user.email || "",
-    canWrite: role === "owner" || role === "editor", reload, notify, confirm, open, go,
+    canWrite: role === "owner" || role === "editor", env, reload, notify, confirm, open, go,
   } : null, [refs, tickets, filings, role, session, reload, notify, confirm, open, go]);
 
   if (loadErr && !session) return <div className="login"><h1>CSR Desk</h1><div className="notice bad">{loadErr}</div></div>;
@@ -170,6 +172,8 @@ export default function Root() {
             </div>
           </div>
           {backupAlert && <div className="notice bad">{backupAlert} <button className="small" onClick={() => go("Import / Export")}>Open backups</button></div>}
+          {env === "development" && <div className="notice warn"><b>DEVELOPMENT</b> — fictional data only. Never enter or paste real customer information here.</div>}
+          {env === "unconfigured" && <div className="notice bad"><b>Environment not configured</b> — imports are locked until the project is configured.</div>}
           {ctx.role === "viewer" && <div className="notice">Read-only access.</div>}
           {page === "Dashboard" && <Dashboard />}
           {page === "Master Data" && <MasterData />}

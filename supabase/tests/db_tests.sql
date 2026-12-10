@@ -231,40 +231,53 @@ select t.ok(true, 'AI needs separate permission for filing answers');
 reset role;
 
 
--- ================= Import lock: no filename bypass; dev-only fictional guard
+-- ================= Import lock: unconfigured = locked; development never takes files; fixtures are server-generated
 set role authenticated;
 select t.as_user('00000000-0000-0000-0000-0000000000a2');
 select t.expect_error($$select public.import_begin('SYNTHETIC_test.xlsx','commit','{}')$$, 'FORBIDDEN:%');
 select t.as_user('00000000-0000-0000-0000-0000000000a1');
-select t.expect_error($$select public.import_begin('SYNTHETIC_test.xlsx','commit','{}')$$, 'FORBIDDEN:%authorization%');
-select t.ok(true, 'a SYNTHETIC filename no longer bypasses the production import lock');
+select t.expect_error($$select public.import_begin('SYNTHETIC_test.xlsx','commit','{}')$$, 'FORBIDDEN:%no environment configured%');
+select t.expect_error($$select public.set_setting('import_authorized','true'::jsonb)$$, 'FORBIDDEN:%unconfigured%');
+select t.expect_error($$select public.generate_synthetic_fixtures(3)$$, 'FORBIDDEN:%development%');
+select t.ok(true, 'unconfigured project: imports, authorization and fixtures all locked; file names irrelevant');
 reset role;
 insert into private.deployment(environment) values ('development');
 set role authenticated;
 select t.as_user('00000000-0000-0000-0000-0000000000a1');
-select t.expect_error($$select public.set_setting('import_authorized','true'::jsonb)$$, 'FORBIDDEN:%development%');
-select t.ok(true, 'real-data authorization cannot be enabled in development');
+select t.expect_error($$select public.import_begin('fictional.xlsx','commit','{}')$$, 'FORBIDDEN:%development%');
+select t.expect_error($$select public.set_setting('import_authorized','true'::jsonb)$$, 'FORBIDDEN:%');
+select t.ok(true, 'development: no file can be committed, even with fictional-looking content');
+select public.import_begin('My Real Customers.xlsx','dry_run','{"master":5}', '{"issues":[{"ticket":"123","message":"Real Person"}]}');
+select t.ok((select source_file not like '%Real%' and report::text not like '%Real Person%' from public.import_batches order by created_at desc limit 1), 'dry-run in development stores counts only');
 select t.expect_error($$select public.create_ticket('123456','0009000001','{}')$$, 'VALIDATION:%fictional ticket%');
 select t.expect_error($$select public.create_ticket('900500','12345678','{}')$$, 'VALIDATION:%fictional order%');
 select t.expect_error($$select public.create_ticket('900501','0009000501','{"customer_contact":"Jane Smith"}')$$, 'VALIDATION:%fictional customer%');
 select t.ok(true, 'development rejects non-fictional identifiers and names on every write path');
-insert into t.ctx select 'batch', public.import_begin('any_name.xlsx','commit','{}')::text;
-select t.ok((public.import_records((select v::uuid from t.ctx where k='batch'), '[
-  {"ticket_id":"900601","order_number":"0009000601","fields":{"material_type":"BANNER","customer_contact":"Test Customer A","customer_shipping":"0","order_total":"12,50","issue":"Torn"},
-   "legacy_status":"Closed","notes":["Imported note A"],
-   "filings":[{"kind":"limits","review_state":"FILED","legacy_status":"Filed in LIMITS","fields":{"problem":"DAMAGED","products":["FOAMCORE"]},
-               "snapshot":[{"label":"ORDER #","value":"0009000601"}]}]},
-  {"ticket_id":"100001","order_number":"000000000001","fields":{"issue":"should not merge"}},
-  {"ticket_id":"222222","order_number":"0009000602","fields":{}}
-]'::jsonb)->>'created')::int = 1, 'dev import: only the fictional record was created');
-select t.ok((select order_number from public.tickets where ticket_id='900601') = '0009000601', 'import keeps leading zeros');
-select t.ok((select customer_shipping is null and order_total is null from public.tickets where ticket_id='900601'), 'zero and invalid money not saved');
-select t.ok((select count(*) from public.field_conflicts where ticket_id='900601') = 3, 'flagged values preserved as conflicts');
-select t.ok((select issue from public.tickets where ticket_id='100001') is distinct from 'should not merge', 'existing ticket never merged by import');
-select t.ok(not exists(select 1 from public.tickets where ticket_id='222222'), 'non-fictional ID refused in development import');
-select t.ok((select review_state from public.filings f join public.tickets k on k.id=f.ticket_uuid where k.ticket_id='900601') = 'FILED', 'imported filing history kept');
-select t.ok((select filed_at from public.filings f join public.tickets k on k.id=f.ticket_uuid where k.ticket_id='900601') is null, 'unknown filed date not fabricated');
-select public.import_finish((select v::uuid from t.ctx where k='batch'), 'complete', '{}');
+insert into t.ctx select 'fx', public.generate_synthetic_fixtures(5)::text;
+select t.ok(((select v::jsonb from t.ctx where k='fx')->>'created')::int = 5, 'server-generated fixtures created through the import path');
+select t.ok((select count(*) from public.raw_source_rows where source_file = 'server-generated fictional fixtures') = 5, 'fixture source rows archived');
+select t.ok((select count(*) from public.filings f join public.tickets k on k.id=f.ticket_uuid where k.ticket_id between '910000' and '910004' and f.review_state='FILED') = 2, 'fixture filing history kept');
+select t.ok((select filed_at is null from public.filings f join public.tickets k on k.id=f.ticket_uuid where k.ticket_id='910000'), 'unknown filed date not fabricated');
+select t.ok((select count(*) from public.field_conflicts where ticket_id='910000') = 1, 'fixture review rows kept');
+reset role;
+delete from private.deployment;
+
+-- ================= Production import (authorized): validation never saves invalid/zero values, never merges
+reset role;
+insert into private.deployment(environment) values ('production');
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000a1');
+select public.set_setting('import_authorized','true'::jsonb);
+insert into t.ctx select 'pbatch', public.import_begin('prod_test.xlsx','commit','{}')::text;
+select public.import_records((select v::uuid from t.ctx where k='pbatch'), '[
+  {"ticket_id":"200001","order_number":"0000777","fields":{"material_type":"BANNER","customer_shipping":"0","order_total":"12,50"},
+   "filings":[{"kind":"limits","fields":{"products":["FOAMCORE"]}}]},
+  {"ticket_id":"100001","order_number":"000000000001","fields":{"issue":"should not merge"}}]'::jsonb);
+select t.ok((select customer_shipping is null and order_total is null and order_number = '0000777' from public.tickets where ticket_id='200001'), 'production import: leading zeros kept, zero/invalid money not saved');
+select t.ok((select count(*) from public.field_conflicts where ticket_id='200001') = 3, 'production import: flagged values kept as review items');
+select t.ok((select issue from public.tickets where ticket_id='100001') is distinct from 'should not merge', 'production import: existing ticket never merged');
+select public.import_finish((select v::uuid from t.ctx where k='pbatch'), 'complete', '{}');
+select public.set_setting('import_authorized','false'::jsonb);
 reset role;
 delete from private.deployment;
 

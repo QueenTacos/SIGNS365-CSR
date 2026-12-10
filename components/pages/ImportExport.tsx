@@ -161,7 +161,8 @@ export function ImportExport() {
 
       <div className="panel">
         <h2>Import historical data</h2>
-        {app.refs.settings.import_authorized !== true && <div className="notice warn">Real customer data import is locked until company authorization is recorded in Settings (production project only). Dry runs never save anything. In the development project only fictional records are accepted (ticket IDs 900000–999999, order numbers 0009…, names starting “Test ”), whatever the file is called.</div>}
+        {app.env !== "production" ? <div className="notice warn">This is the {app.env} project: files are never imported here, whatever they are called. A dry run reads the file only in your browser; only counts are saved. Use generated fictional fixtures for testing.</div>
+          : app.refs.settings.import_authorized !== true && <div className="notice warn">Real customer data import is locked until company authorization is recorded in Settings.</div>}
         <p>Step 1 · Choose the master workbook (.xlsx). The dry run checks counts, duplicate IDs, leading zeros, dates, money values and filing statuses — nothing is written.</p>
         <input type="file" accept=".xlsx" onChange={(e) => onFile(e.target.files?.[0] || null)} />
         {dry && (
@@ -195,9 +196,17 @@ export function ImportExport() {
               <details><summary>Details</summary><pre className="history">{JSON.stringify(recon, null, 1)}</pre></details></p>}
             <div className="tools" style={{ marginTop: 12 }}>
               {owner && <button onClick={saveDryRun}>Save dry-run report</button>}
-              {owner && <button className="primary" disabled={!!busy || dry.issues.some((i) => i.level === "error" && !/Duplicate|neither/.test(i.message))} onClick={commit}>Step 3 · Import</button>}
+              {owner && app.env === "production" && <button className="primary" disabled={!!busy || dry.issues.some((i) => i.level === "error" && !/Duplicate|neither/.test(i.message))} onClick={commit}>Step 3 · Import</button>}
+              {app.env !== "production" && <small>Files can only be imported in the production project.</small>}
             </div>
           </>
+        )}
+        {owner && app.env === "development" && (
+          <p style={{ marginTop: 12 }}><button disabled={!!busy} onClick={async () => {
+            if (!(await app.confirm({ title: "Generate fictional fixtures?", body: <p>Creates 10 fictional records (IDs 910000+) with notes, source rows, review rows and LIMITS filings, through the import process. Development only.</p> }))) return;
+            try { const r = await rpc("generate_synthetic_fixtures", { p_count: 10 }); await app.reload(); app.notify(`Created fixtures ${r.first_ticket}–${r.last_ticket}`); }
+            catch (e) { app.notify((e as Error).message, true); }
+          }}>Generate fictional fixtures (development)</button></p>
         )}
         {result && <div className="notice">Imported {result.created} records and {result.filings} filings. {result.flagged_fields} value(s) were flagged for review instead of saved. {result.skipped.length} skipped (already existed / invalid): {result.skipped.slice(0, 20).map((s: any) => s.ticket_id || s.order_number).join(", ")}</div>}
       </div>
