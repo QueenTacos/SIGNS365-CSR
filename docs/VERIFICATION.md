@@ -158,3 +158,15 @@ Database check after tests: ticket 900104 has exactly the approved values (v3, o
 - ai_lookup_ticket(p_client uuid, p_ticket_id text)
 - ai_preview_patch(p_client uuid, p_ticket_id text, p_order_number text, p_field_changes jsonb, p_evidence text, p_expected_version integer, p_filing_id uuid, p_overwrite_fields text[])
 - backup_snapshot()
+
+---
+# Update — 2026-12-10 13:56 ET
+
+* **Backup scheduler**: paused 13:44 ET for the approved pg_net work; the pg_net transaction was **not executed** (Supabase's confirmation prompt went unanswered). On the owner's “resume only” instruction it was re-enabled at 13:56 ET:
+  `csr-daily-backup-2030` (30 20 * * 1-5) and `csr-daily-backup-2130` (30 21 * * 1-5) both **active**. Today 21:30 UTC = **4:30 PM ET → Thursday V4**.
+* **pg_net unchanged**: 0.20.4 in schema `public`; 27 stored responses intact; 0 pending; no archive table created.
+* **On hold until V4 is verified** (approved, development only): pg_net remediation; migrations `…1250_environment_lock`, `…1260_storage_lock`,
+  `…1300_full_snapshot_restore`, `…1400_cron_backup_monitoring`; deploy `db-snapshot`; redeploy `daily-backup` (`_attemptN` retries).
+  These are tested locally (63 DB checks, 13 unit tests, restore 20/20 tables) but **not applied to dev**.
+* Applied to dev today since the last report: `…1200_environment_guard` (dev project marked `development`; fictional-identifier guard verified live).
+* V4 result: pending (scheduled check at 4:42 PM ET).
