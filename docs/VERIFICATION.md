@@ -170,3 +170,13 @@ Database check after tests: ticket 900104 has exactly the approved values (v3, o
   These are tested locally (63 DB checks, 13 unit tests, restore 20/20 tables) but **not applied to dev**.
 * Applied to dev today since the last report: `…1200_environment_guard` (dev project marked `development`; fictional-identifier guard verified live).
 * V4 result: pending (scheduled check at 4:42 PM ET).
+
+# Thursday V4 scheduled backup — actual result (checked 2026-12-10 4:42 PM ET)
+* Status: **SUCCEEDED** (scheduled run, started 21:30:03 UTC = 4:30 PM ET, finished 21:30:05 UTC)
+* File: `backups/2026/12/CSR_Desk_Backup_2026-12-10_V4.xlsx` — 352,889 bytes (storage object size matches)
+* SHA-256: `561536dd4a0c6178dbb838ff3913d9f9ebf1d88061d2a25b5d8b3fb3114c67d3` (re-download checksum matched)
+* Database snapshot time: 2026-12-10 21:30:03.784 UTC (all sheets from this one snapshot)
+* Sheets (16) / data rows: Summary 13, Master Data 31, LIMITS 15, Claims 6, Filed 0, Closed Tickets 23, Notes 30, Order Lines 0,
+  Shipments 0, Resolutions 0, Audit Log 139, Filing Snapshots 0, Source Archive 0, Field Review 1, Source Inventory 0, Backup Runs 0
+* Restore verification: **ok** — 5,267 cells re-read and identical; re-import mapping would restore 31 records, 21 filings, 30 notes, 0 errors; no mismatches.
+* Preserved: uploaded without overwrite; no delete policy on the bucket.
